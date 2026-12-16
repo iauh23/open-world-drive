@@ -16,6 +16,12 @@ extends RigidBody3D
 ## the body origin, in global axes. Passing `basis * local_offset` is therefore
 ## correct; adding or removing `global_position` turns a 0.3 m lever arm into a
 ## lever arm the length of the map and launches the car into orbit.
+##
+## Pedal convention in reverse: S is the reverse throttle and W is the reverse
+## brake — the pedals keep their physical slots, the gearbox swaps what they
+## mean. Holding W while nearly stopped is how the box returns to 1st. (The
+## alternative, W = reverse throttle, is unreachable from a standstill: the
+## R→1st gate fires on W before any reverse force can build.)
 
 signal gear_changed(gear: int)
 signal request_respawn
@@ -36,6 +42,31 @@ const RPM_OVERHANG := 150.0
 const NEUTRAL_REV_FRACTION := 0.35
 const NEEDLE_RATE_UP := 9.0
 const NEEDLE_RATE_DOWN := 12.0
+
+## Gearbox guards. The reverse gates are bounded on *road speed* (signed
+## speed_ms), not on total velocity, so a car sliding sideways at 150 km/h
+## cannot accidentally select R. The R→forward gate also needs an upper
+## bound: without it, W out of R at speed engaged 1st while the car was
+## still doing 100+ km/h.
+const REVERSE_ENGAGE_MAX_SPEED := 1.6
+const R_TO_FWD_MAX_SPEED := 4.0
+## Total-velocity bound for both gates. A signed speed collapses toward zero
+## whenever the car is sideways or spinning, so |speed_ms| alone cannot tell
+## "rolling to a stop" from "flung off the causeway at 150 km/h": the playtest
+## logged R engaging at 156, 141, 123 and 92 km/h, all of them mid-spin with
+## the brakes held. The downshift path already carries this honesty check.
+const REVERSE_TOTAL_SPEED_MAX := 4.0
+## A downshift re-multiplies engine torque by a taller ratio instantly; the
+## 3→2→1 cascade used to deliver two torque snaps inside 0.21 s, which broke
+## traction and rolled the car. Every downshift now gets this long a cut.
+const DOWNSHIFT_TORQUE_CUT := 0.25
+## Flip recovery is hysteretic: the timer only counts while the roof is
+## clearly down (up dot < 0.2, no speed condition — crawling on the roof at
+## 20 km/h still counts) and only resets once the car is clearly upright
+## (up dot > 0.5). The dead band between the two stops the timer from
+## flickering on a tilted car.
+const FLIP_RECOVER_DOT := 0.2
+const UPRIGHT_RESET_DOT := 0.5
 
 @export_group("Chassis")
 ## Bodywork size. The visible shell is built around these numbers so the
@@ -60,7 +91,12 @@ const NEEDLE_RATE_DOWN := 12.0
 	Vector2(0.44, 1.00), Vector2(0.62, 0.99), Vector2(0.78, 0.93),
 	Vector2(0.90, 0.82), Vector2(1.00, 0.62),
 ])
-@export var gear_ratios := PackedFloat32Array([3.42, 2.28, 1.66, 1.28, 1.03, 0.85, 0.71])
+## Ratios are derived from the upshift speeds 55/90/135/185/250/330 km/h
+## (ratio = shift_up_rpm / (27.285 * v_upshift * final_drive)). The old
+## 3.42…0.71 spread put every upshift point in or past the drag-limited top
+## speed of ~178 km/h, so gears 4–7 were dead metal: the box never left
+## 1–3 no matter how far the throttle went.
+@export var gear_ratios := PackedFloat32Array([5.40, 3.30, 2.20, 1.61, 1.19, 0.90, 0.72])
 @export var reverse_ratio := -2.60
 @export var final_drive := 3.55
 @export var drivetrain_efficiency := 0.92
@@ -335,14 +371,26 @@ func _manual_shift(direction: int) -> void:
 func _update_transmission(delta: float) -> void:
 	shift_timer = maxf(0.0, shift_timer - delta)
 
-	if gear == -1 and throttle > 0.15 and speed_ms > -0.4:
+	# R → 1st: W is the "go" pedal in reverse, but the bound on |speed|
+	# matters — without it, a car still rolling forward at 100+ km/h would
+	# drop into 1st the moment W was tapped (the gate only asked for
+	# "not moving backwards yet").
+	if gear == -1 and throttle > 0.15 and absf(speed_ms) < R_TO_FWD_MAX_SPEED \
+			and linear_velocity.length() < REVERSE_TOTAL_SPEED_MAX:
 		gear = 1
 		shift_timer = shift_time * 1.2
 		gear_changed.emit(gear)
 		return
 	# Reverse: a short hold is enough, and the speed window is wide enough to
 	# catch a car that is still rolling a little instead of silently braking.
-	if gear == 1 and brake_input > 0.6 and throttle < 0.1 and speed_ms < 1.6:
+	# The window is on |speed_ms| so braking from 150 km/h — which reads as a
+	# big *positive* signed speed, not a big total one — no longer counts.
+	# The total-velocity bound covers the opposite failure: a car that leaves
+	# the road at 150 km/h and starts spinning has its signed speed collapse
+	# while the total velocity is still enormous.
+	if gear == 1 and brake_input > 0.6 and throttle < 0.1 \
+			and absf(speed_ms) < REVERSE_ENGAGE_MAX_SPEED \
+			and linear_velocity.length() < REVERSE_TOTAL_SPEED_MAX:
 		_reverse_hold += delta
 		if _reverse_hold > 0.25:
 			_reverse_hold = 0.0
@@ -365,9 +413,16 @@ func _update_transmission(delta: float) -> void:
 		shift_timer = shift_time
 		gear_changed.emit(gear)
 	elif gear > 1 and implied < shift_down_rpm:
-		gear -= 1
-		shift_timer = shift_time * 0.8
-		gear_changed.emit(gear)
+		# A downshift is only honest if the car is actually travelling where
+		# it points. Mid-slide (spins, drifts, sideways on the causeway) the
+		# signed speed collapses while total velocity is huge, and the old
+		# code happily dropped gears and shoved a taller ratio into the
+		# contact patch.
+		var aligned := absf(speed_ms) > 0.6 * linear_velocity.length()
+		if aligned:
+			gear -= 1
+			shift_timer = maxf(shift_timer, DOWNSHIFT_TORQUE_CUT)
+			gear_changed.emit(gear)
 
 func _current_ratio() -> float:
 	if gear == -1:
@@ -417,8 +472,9 @@ func _torque_at(normalised: float) -> float:
 			return lerpf(a.y, b.y, (x - a.x) / span)
 	return points[points.size() - 1].y
 
-## Longitudinal force at one driven wheel. In reverse the S key is the throttle,
-## which is why the pedal is picked per gear instead of always using `throttle`.
+## Longitudinal force at one driven wheel. In reverse S is the throttle and W
+## is the brake (see the pedal convention in the class comment), which is why
+## the pedal is picked per gear instead of always using `throttle`.
 func _drive_force_per_wheel() -> float:
 	var ratio := _current_ratio()
 	if is_zero_approx(ratio) or shift_timer > 0.0:
@@ -529,8 +585,10 @@ func _simulate_wheels(delta: float, up: Vector3, fwd: Vector3) -> void:
 		if w.config.is_driven:
 			long_force += _drive_force_per_wheel()
 
-		# Brakes work against forward motion; in reverse the pedals swap roles,
-		# so W is the brake until the gearbox is back in first.
+		# Brakes work against forward motion; in reverse the pedals swap
+		# roles, so W is the brake until the gearbox is back in first. This
+		# mirrors `_drive_force_per_wheel` exactly: drive pedal = brake_input
+		# in R, brake pedal = throttle in R, never both at once.
 		var brake_pedal := 0.0
 		if gear >= 1:
 			brake_pedal = brake_input
@@ -632,14 +690,19 @@ func _apply_hill_hold() -> void:
 	angular_velocity = Vector3(angular_velocity.x, 0.0, angular_velocity.z)
 
 func _check_recovery(delta: float) -> void:
-	var up := global_transform.basis.y
-	if up.dot(Vector3.UP) < 0.2 and linear_velocity.length() < 3.0:
+	var up_dot := global_transform.basis.y.dot(Vector3.UP)
+	# Hysteretic: count only while clearly upside down, reset only once
+	# clearly upright. The old version required |v| < 3 m/s to count, so a
+	# car that flipped and kept crawling on its roof — up_dot stuck below 0.2
+	# the whole time — never respawned, and the stuck-timer below never fired
+	# either because the car *was* moving.
+	if up_dot > UPRIGHT_RESET_DOT:
+		_flip_timer = 0.0
+	elif up_dot < FLIP_RECOVER_DOT:
 		_flip_timer += delta
 		if _flip_timer > 2.5:
 			_flip_timer = 0.0
 			request_respawn.emit()
-	else:
-		_flip_timer = 0.0
 
 	# Fell through the world or drove into the sea: the road network is always
 	# generated above +4 m, so anything below -6 m is unrecoverable.
