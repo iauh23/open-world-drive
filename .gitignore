@@ -1,0 +1,14 @@
+# Godot 4 editor cache / imported assets
+.godot/
+
+# Godot 4.8 editor binary (159 MB, downloaded separately — see README)
+tools/
+
+# Godot runtime logs (written inside the project at runtime)
+godot_openworld_drive/Godot/
+
+# Editor plugins removed after the Terrain3D migration (AssetLib re-addable)
+addons/
+
+# Scratch / notes
+qwen/
