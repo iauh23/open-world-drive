@@ -1,5 +1,6 @@
 # Godot 4 editor cache / imported assets
 .godot/
+export/
 
 # Godot 4.8 editor binary (159 MB, downloaded separately — see README)
 tools/
