@@ -4,7 +4,7 @@
   <img src="docs/screenshots/hero.gif" width="100%" alt="Driving clip: the supercar runs a causeway bridge at 170+ km/h through five biomes on an 8 km island">
 </p>
 
-A complete, runnable open-world driving sandbox for **Godot 4.3+**: a procedurally
+A complete, runnable open-world driving sandbox for **Godot 4.8**: a procedurally
 generated 8 km island, 30.9 km of banked roads carved through five biomes, a
 raycast-suspension AWD supercar with Pacejka tyres, and a feel-tuned steering model
 — all code-built, zero addons, Compatibility renderer so it runs on integrated
@@ -19,7 +19,7 @@ graphics.
   <img src="docs/screenshots/03_forest_hillside.jpg" width="48.5%" alt="Forest hillside">
 </p>
 
-A complete, runnable open-world driving sandbox for **Godot 4.3+**. All game logic is
+A complete, runnable open-world driving sandbox for **Godot 4.8**. All game logic is
 GDScript against Godot's built-in nodes — no binary assets, no third-party runtime code.
 It defaults to the Compatibility renderer, which avoids a first-frame Vulkan crash
 observed on Intel Iris Xe; Forward+ can be selected in Project Settings on systems where
@@ -41,9 +41,21 @@ starting grid position all rebuild identically, so nothing has to be saved.
 
 ## Run it
 
-1. Open the folder `godot_openworld_drive/` in Godot 4.3 or newer.
-2. Press **F5**. A road loop is generated, the car is placed on it, and the
-   surrounding 9×9 chunks stream in over the first second.
+**Easiest:** download `OpenWorldDrive-0.1.0-win64.zip` from the
+[releases page](../../releases), unzip, and run `OpenWorldDrive.exe` — no
+install, no dependencies.
+
+**From source:**
+
+1. Get a Godot 4.8 Windows editor and put it at
+   `tools/Godot_v4.8-stable_win64.exe` (the `tools/` folder is gitignored) —
+   or install [Godot 4.8](https://godotengine.org/download) anywhere and
+   adjust `PLAY.bat`.
+2. Double-click `PLAY.bat` in the repo root — or open the folder
+   `godot_openworld_drive/` in the editor and press **F5**.
+
+A road loop is generated, the car is placed on it, and the surrounding 9×9
+chunks stream in over the first second.
 
 The scene file is deliberately a single node — `main.gd` builds the world, car,
 camera and HUD in code, so there are no editor-authored resources to break.
