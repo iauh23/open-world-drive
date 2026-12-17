@@ -24,7 +24,7 @@ Vulkan is stable:
 
 | Requirement | How it is implemented | Where |
 |---|---|---|
-| Scenery | Biome-classified island heightfield (desert / steppe / forest / alpine / coast), 7 prop species scattered per chunk with slope/altitude/road/biome masks | `scripts/world/terrain_sampler.gd`, `terrain_palette.gd`, `terrain_job.gd`, `prop_library.gd` |
+| Scenery | Biome-classified island heightfield (desert / steppe / forest / alpine / coast), 11 prop types scattered per chunk with slope/altitude/road/biome masks | `scripts/world/terrain_sampler.gd`, `terrain_palette.gd`, `terrain_job.gd`, `prop_library.gd` |
 | Roads | Closed Catmull-Rom loops, height-smoothed, curvature-driven banking, lane markings + verges, own collision ribbon | `scripts/world/road_network.gd`, `road_builder.gd` |
 | Dynamic weather | 7 presets, day/night cycle, rain/snow/dust/fog/lightning, accumulating snow and wetness, crosswind | `scripts/weather/weather_manager.gd` |
 | Air resistance | Air-density-corrected drag per body axis, crosswind side force at the centre of pressure, speed² downforce split front/rear | `scripts/vehicle/vehicle_body.gd` |
@@ -66,12 +66,12 @@ camera and HUD in code, so there are no editor-authored resources to break.
 | Space | handbrake (cuts rear grip — use it to rotate the car) |
 | E / Q | shift up / down (manual mode) |
 | G | toggle automatic gearbox |
-| C | camera: chase → hood → orbit → cinematic |
+| C | camera: chase → hood → cockpit → cinematic |
 | T | cycle weather preset |
 | L | headlights (auto at night) |
 | R | respawn on the nearest road |
 | P | freeze the day/night cycle |
-| N | toggle the day/night cycle on/off |
+| N | jump between midday and midnight |
 | F1 / F3 | toggle HUD / telemetry overlay |
 | F2 | live car tuning menu (writes `VehicleBody` exports while you drive) |
 
