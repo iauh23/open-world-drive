@@ -1,6 +1,8 @@
 class_name RoadCarver
 extends RefCounted
-## Shared cut-and-fill road corridor applied by streamed and baked terrain.
+## Shared cut-and-fill road corridor applied by the streamed terrain chunks
+## (TerrainJob). FarTerrain's background plate is NOT carved — it samples the
+## raw height function, so the carved shelf only exists where the car drives.
 
 static func apply(heights: PackedFloat32Array, n: int, step: float, ox: float, oz: float,
 		roads: RoadNetwork, spec: WorldSpec) -> PackedFloat32Array:

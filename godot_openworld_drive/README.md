@@ -11,8 +11,9 @@ performance notes and credits. The playtest record is in
 Layout, briefly:
 
 ```
-project.godot        the only editor-authored file (main scene + autoloads)
-main.tscn            a single node — main.gd builds the world, car, camera and HUD
+project.godot        project configuration and autoloads (the only editor-authored file)
+main.tscn            the minimal entry scene — one node; main.gd builds the world,
+                     car, camera and HUD at runtime
 scripts/             core, world, vehicle, camera, ui, audio (see root README)
 shaders/             terrain, road, foliage, water, atmosphere
 assets/              vehicle GLB + Poly Haven ground textures (each has its own README)

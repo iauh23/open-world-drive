@@ -54,7 +54,7 @@ Vulkan is stable:
 | Open-world streaming | Threaded chunk jobs, 3 LODs, skirts to hide seams, sync chunk under the car, budgets per frame | `scripts/world/chunk_streamer.gd` |
 | Horizon | Static whole-map background mesh + distant peak ring to ~6 km, view-clipped under the streamed ring | `scripts/world/far_terrain.gd` |
 | Custom vehicle physics | Raycast suspension + springs/dampers/anti-roll + slip-based Pacejka tyres + friction circle + 7-speed gearbox | `scripts/vehicle/vehicle_body.gd` |
-| The car | Mid-engine all-wheel-drive supercar: 720 Nm, 8500 rpm, speed-dependent aero downforce | `scripts/vehicle/vehicle_body.gd` |
+| The car | Mid-engine all-wheel-drive supercar: 720 Nm, 8500 rpm, speed-dependent aero downforce. A headless bot measures **0–100 km/h in 2.66 s** and **195.9 km/h before it spun out** (5th gear) | `scripts/vehicle/vehicle_body.gd` |
 
 Everything is generated from a single integer seed: terrain, roads, props and the
 starting grid position all rebuild identically, so nothing has to be saved.
@@ -67,7 +67,6 @@ starting grid position all rebuild identically, so nothing has to be saved.
 - [Deep dives](TECHNICAL_DETAILS.md) — biomes, road ↔ terrain integration, streaming, vehicle physics, steering feel, aerodynamics, weather coupling
 - [Tuning](#tuning)
 - [Background terrain and horizon](#background-terrain-and-horizon)
-- [Plugins](#plugins)
 - [Performance notes](#performance-notes)
 - [Known limits](#known-limits)
 - [Credits and license](#credits-and-license)
@@ -94,6 +93,8 @@ The scene file is deliberately a single node — `main.gd` builds the world, car
 camera and HUD in code, so there are no editor-authored resources to break.
 
 ## Architecture
+
+Paths are relative to the Godot project folder `godot_openworld_drive/`:
 
 ```
 scripts/core/main.gd            builds lighting, world, car, camera, HUD
@@ -124,6 +125,7 @@ shaders/terrain.gdshader   vertex-colour ground + noise detail + wetness/snow
 shaders/road.gdshader      asphalt grain, wheel tracks, lane paint, puddles
 shaders/foliage.gdshader   vertex-colour props + wind sway
 shaders/water.gdshader     animated normals, fresnel ocean
+shaders/atmosphere.gdshader sky dome, clouds, sun/moon, horizon haze
 ```
 
 ## Deep dives
@@ -132,12 +134,14 @@ The formulas, defaults and measurements live in
 [TECHNICAL_DETAILS.md](TECHNICAL_DETAILS.md). In one line each:
 
 * **Biomes** — two climate noise fields + altitude and slope classify five biomes;
-  the border is jittered at ~240 m and prop density is scaled, not switched.
+  a ~240 m wobble breaks up only the *visual* colour borders, and prop density is
+  scaled, not switched.
 * **Road ↔ terrain integration** — Catmull-Rom loops with double-smoothed heights,
   cut into the terrain by a shared 24°-cone `RoadCarver`; the road ribbon carries
   its own collision.
-* **Streaming** — a 9×9 ring (~69 eligible chunks), 3 LODs, jobs on a worker pool,
-  the chunk under the car generated synchronously, 5×5 collision neighbourhood.
+* **Streaming** — a 9×9 ring (exactly 69 eligible chunks), 3 LODs, jobs on a worker
+  pool, the chunk under the car generated synchronously plus a 3×3 spawn prime,
+  5×5 collision neighbourhood.
 * **Vehicle physics** — per-wheel raycast suspension with anti-roll, Pacejka tyres
   with load sensitivity and a friction circle; weight transfer and body roll emerge
   on their own.
@@ -190,16 +194,6 @@ so the streamed chunks always own the near field and the two can never z-fight. 
 background material is a *clone* of the terrain material carrying the clip radius — the
 chunk material keeps `cull_radius = 0.0` and is never clipped.
 
-## Plugins
-
-The world here is generated from a seed at runtime, which the suggested plugins
-cannot work with:
-
-| Plugin | Why it is not used |
-|---|---|
-| **ProtonScatter** | `@tool` editor plugin: it bakes MultiMeshes from sources placed in the editor. The island does not exist until the game runs, so there is nothing for it to scatter. `TerrainJob._scatter()` is the runtime equivalent. It was removed from the repo after the Terrain3D migration; a fresh clone does not need it — re-add it from AssetLib if you want to experiment. |
-| **Road-generator plugins** | Same editor-time model: they flatten a terrain resource around a `Path3D` you drew by hand. Roads here are generated loops carved into a pure height function. |
-
 ## Performance notes
 
 Measured on the development machine (Intel Iris Xe, Compatibility renderer).
@@ -241,8 +235,8 @@ separately: **CPU cost** (headless, no GPU) and **frame rate** (windowed
 ## Credits and license
 
 * Ground textures: [Poly Haven](https://polyhaven.com) (CC0), 2K.
-* Car model: [Red Sports Car by Mint](https://mint.gg/free-3d-models/red-sports-car) (CC0),
-  textures embedded in the GLB.
+* Car model: [Red Sports Car by Mint](https://mint.gg/free-3d-models/red-sports-car) (CC0);
+  the GLB's textures ship as separate JPGs imported alongside it.
 * Everything else — terrain, roads, props, shaders, UI, minimap — is
   generated in code at runtime.
 * Code: MIT, see [LICENSE](LICENSE).

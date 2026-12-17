@@ -18,8 +18,9 @@ weather. Everything here is code-built at runtime from a single integer seed.
 ## Why one height function
 
 `TerrainSampler.height(x, z)` is a pure function of the seed. The terrain job, the
-road builder, the background mesh and the prop scatterer all sample it. That is what
-makes
+road network's control-point heights, the background mesh and the prop scatterer
+all sample it (`RoadBuilder` itself works from the already-generated road-network
+points, never the sampler directly). That is what makes
 
 * LOD meshes agree at their shared edges,
 * collisions match the visible surface,
@@ -43,12 +44,15 @@ call the same function — that is why the seam between them changes colour smoo
 | steppe | dry | olive grass | bushes, grass, sparse oaks |
 | forest | otherwise | deep green | pines, oaks, bushes, grass |
 
-The snow line itself moves with temperature (`lerp(210 m, 430 m)`), the biome border is
-jittered at ~240 m scale so it reads as bays and spurs rather than a contour line, and
-prop density is *scaled* per biome instead of switched — a pine forest thins out into
-steppe rather than stopping at a wall.
+The snow line itself moves with temperature (`lerp(210 m, 430 m)`), and prop density
+is *scaled* per biome instead of switched — a pine forest thins out into steppe rather
+than stopping at a wall. The ~240 m wobble only perturbs the climate lookup inside
+`TerrainPalette.ground_color()`, so it breaks up the *visual colour* borders into bays
+and spurs; the biome classification used for rules and props (`classify()`) sees the
+un-jittered climate.
 
-Measured mix over the island: forest 51 %, steppe 27 %, desert 9 %, alpine 9 %, coast 5 %.
+Measured mix over the island (rounded, so it adds to 101 %): forest 51 %,
+steppe 27 %, desert 9 %, alpine 9 %, coast 5 %.
 
 ## Road ↔ terrain integration
 
@@ -75,7 +79,8 @@ where the car actually drives.
 ## Streaming
 
 ```
-view_radius 4  →  9×9 chunk ring, ~69 eligible chunks after the circular mask
+view_radius 4  →  9×9 chunk ring, exactly 69 eligible chunks after the circular mask
+                 (cutoff r² + r = 20 excludes the 12 corner cells)
 LOD 0: 65×65 verts,  LOD 1: 33×33,  LOD 2: 17×17
 lod_distances = [420, 900, 1600] m
 ```
@@ -84,8 +89,9 @@ lod_distances = [420, 900, 1600] m
   thread (2 per frame) so GPU uploads never hitch.
 * Every chunk and its 5×5 neighbourhood within `collision_radius` (2) get a
   `ConcavePolygonShape3D`. The chunk directly under the car is generated
-  **synchronously** if it is missing — a single frame of missing ground would
-  drop the car through the world.
+  **synchronously** if it is missing, and `prime()` blocks on a 3×3 area of
+  chunks at spawn — a single frame of missing ground would drop the car
+  through the world.
 * Each terrain mesh has a 16 m skirt so neighbouring LODs cannot show sky through
   their T-junctions.
 * Chunks beyond `unload_radius` (6) are freed; because generation is deterministic
@@ -115,8 +121,9 @@ Fx  = drive_force − brake_force          (brakes are a velocity servo, not a c
 
 Because both are applied **at the contact patch**, weight transfer, body roll and
 lift-off oversteer appear on their own. `μ` comes from
-`Weather.grip_multiplier` (wetness, snow, temperature) and drops to 62 % off the
-road; the handbrake cuts rear `μ` by 55 % to break traction.
+`Weather.grip_multiplier` (wetness, snow, temperature) and drops to
+`0.92 / 1.32 ≈ 70 %` off the road; the handbrake cuts rear `μ` by 55 % to break
+traction.
 
 Per-corner spring rates live in the `WheelConfig` objects the car builds in
 `_make_wheel_configs()`: 54 kN/m front, 62 kN/m rear, anti-roll 16 / 12 kN·m/rad.
@@ -141,7 +148,10 @@ return 27.0° → 0.000°, no jitter through either transition):
 5. **Damped yaw assist** — the stability assist is PD on yaw error with a clamped D
    term, so it resists over-rotation without fighting the driver.
 
-All of it is exposed live in the F2 tuning menu.
+The F2 tuning menu exposes the parts worth live-tuning — spring rates, both
+anti-roll bars, damper, stability assist, tyre relaxation length, and the four
+rack gains/caps (11 sliders); the speed-falloff exponent and camera lead stay
+in code.
 
 **Rest and gradients.** An automatic car left alone must not roll away. Two separate
 mechanisms handle it: `RoadNetwork.choose_start()` picks the flattest, straightest sample
@@ -156,17 +166,22 @@ It releases the instant throttle or brake is applied, so nothing feels held back
 ```
 ρ   = 1.225 · (1 − 2.25577e-5·altitude)^4.2559 · 288.15/(273.15 + T)
 v_air = velocity − Weather.wind              ← crosswind included
-q   = ½·ρ·|v_air|
+k   = ½·ρ·|v_air|                            (speed-weighted coefficient)
 
-drag_body = −q · (A_side·v_x,  A_top·v_y,  A_front·v_z)   in body space
+drag_body = −k · (A_side·v_x,  A_top·v_y,  A_front·v_z)   in body space
 downforce = ½·ρ·C_L·A·v_forward²   split 44 % front / 56 % rear
 F_side applied at the centre of pressure, not the centre of mass
 ```
 
-That last line is what makes a crosswind *weathervane* the car instead of just
-pushing it sideways. Defaults: `A_front = 0.80 m²`, `A_side = 1.35 m²`,
-`C_L·A = 2.10 m²` → ~1.8 kN of drag and ~4.8 kN of downforce at 220 km/h, so top
-speed emerges from the torque curve instead of being clamped.
+`k` is deliberately *not* the conventional ½ρ|v|²: each axis' force ends up as
+`½·ρ·A_axis·|v_air|·v_axis`, i.e. the ordinary quadratic drag per component, with
+the speed magnitude factored out once and shared by all three axes.
+
+The centre-of-pressure line is what makes a crosswind *weathervane* the car
+instead of just pushing it sideways. Defaults: `A_front = 0.80 m²`,
+`A_side = 1.35 m²`, `A_top = 1.10 m²`, `C_L·A = 2.10 m²` → at sea level, 23 °C,
+220 km/h in still air that is **1.78 kN of frontal drag** and **4.67 kN of
+downforce**, so top speed emerges from the torque curve instead of being clamped.
 
 ## Weather coupling
 
