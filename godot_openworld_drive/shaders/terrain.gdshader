@@ -42,7 +42,7 @@ float value_noise(vec2 p) {
 	float b = hash21(i + vec2(1.0, 0.0));
 	float c = hash21(i + vec2(0.0, 1.0));
 	float d = hash21(i + vec2(1.0, 1.0));
-	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+	return mix(mix(a, b, f.x), mix(c, d, f.y), f.y);
 }
 
 float fbm(vec2 p) {
@@ -54,6 +54,36 @@ float fbm(vec2 p) {
 		amp *= 0.5;
 	}
 	return sum;
+}
+
+// Cheaper 3-octave fbm for the large-scale variation layers.
+float fbm3(vec2 p) {
+	float sum = 0.0;
+	float amp = 0.5;
+	for (int i = 0; i < 3; i++) {
+		sum += value_noise(p) * amp;
+		p *= 2.07;
+		amp *= 0.5;
+	}
+	return sum;
+}
+
+// Triplanar side projection: the two vertical walls of the texel box, blended
+// by how much the face leans each way. Steep cliffs get wall-projected rock
+// instead of smeared top-down texture.
+vec3 project_side(sampler2D tex, vec3 n) {
+	float side_x = abs(n.x);
+	float side_z = abs(n.z);
+	vec3 sx = texture(tex, world_pos.zy * terrain_uv_scale).rgb;
+	vec3 sz = texture(tex, world_pos.xy * terrain_uv_scale).rgb;
+	return (sx * side_x + sz * side_z) / max(side_x + side_z, 0.001);
+}
+
+// Top-down sample blended onto the wall projection once the slope gets steep.
+vec3 material_albedo(sampler2D tex, vec2 uv, vec3 n, float slope) {
+	vec3 top = texture(tex, uv).rgb;
+	vec3 side = project_side(tex, n);
+	return mix(top, side, smoothstep(0.30, 0.80, slope));
 }
 
 void vertex() {
@@ -73,13 +103,29 @@ void fragment() {
 	float micro = fbm(world_pos.xz * 11.0);
 	float grain = coarse * 0.55 + fine * 0.30 + micro * 0.15 * detail_strength;
 
+	// Macro variation: two broad noise fields (roughly 80 m and 20 m) that
+	// drift each material's hue and brightness. This is what stops the 2 m
+	// texture tiling from reading as a repeated stamp across the hillside.
+	float mac_hue = fbm3(world_pos.xz * 0.013);
+	float mac_val = fbm3(world_pos.xz * 0.052 + 41.3);
+	vec3 hue_warm = vec3(1.07, 1.02, 0.90);
+	vec3 hue_cool = vec3(0.91, 1.03, 0.98);
+	vec3 macro_grass = mix(hue_cool, hue_warm, mac_hue) * mix(0.88, 1.12, mac_val);
+	vec3 macro_dirt = mix(hue_warm, hue_cool, mac_hue) * mix(0.90, 1.10, 1.0 - mac_val);
+	vec3 macro_rock = vec3(mix(0.90, 1.10, mac_val));
+
 	// COLOR.a carries a compact biome ID from TerrainPalette, so these weights
-	// remain continuous across chunk borders and match the vertex-colour palette.
-	float desert_w = max(1.0 - abs(COLOR.a - 0.10) * 5.0, 0.0);
-	float steppe_w = max(1.0 - abs(COLOR.a - 0.30) * 5.0, 0.0);
-	float forest_w = max(1.0 - abs(COLOR.a - 0.50) * 5.0, 0.0);
-	float alpine_w = max(1.0 - abs(COLOR.a - 0.70) * 5.0, 0.0);
-	float coast_w = max(1.0 - abs(COLOR.a - 0.90) * 5.0, 0.0);
+	// remain continuous across chunk borders and match the vertex-colour
+	// palette. Two noise fields warp the lookup so biome borders erode into
+	// bays and spurs instead of drawing straight contour bands on the ground.
+	float erode = fbm3(world_pos.xz * 0.045) - 0.5;
+	float erode_fine = fbm3(world_pos.xz * 0.21 + 19.7) - 0.5;
+	float biome_id = COLOR.a + erode * 0.13 + erode_fine * 0.05;
+	float desert_w = max(1.0 - abs(biome_id - 0.10) * 5.0, 0.0);
+	float steppe_w = max(1.0 - abs(biome_id - 0.30) * 5.0, 0.0);
+	float forest_w = max(1.0 - abs(biome_id - 0.50) * 5.0, 0.0);
+	float alpine_w = max(1.0 - abs(biome_id - 0.70) * 5.0, 0.0);
+	float coast_w = max(1.0 - abs(biome_id - 0.90) * 5.0, 0.0);
 	float rock_w = max(alpine_w, smoothstep(0.36, 0.76, slope) * 0.88);
 	float grass_w = forest_w + steppe_w * 0.34;
 	float dirt_w = desert_w + coast_w + steppe_w * 0.66;
@@ -90,21 +136,33 @@ void fragment() {
 	dirt_w /= weight_sum;
 	rock_w /= weight_sum;
 
-	// World-space tiled material maps: the rock projection changes on steep
-	// faces, preventing stretched ground textures on cliffs and cut banks.
-	vec3 rock_x = texture(rock_albedo, world_pos.zy * terrain_uv_scale).rgb;
-	vec3 rock_z = texture(rock_albedo, world_pos.xy * terrain_uv_scale).rgb;
-	float side_x = abs(world_normal.x);
-	float side_z = abs(world_normal.z);
-	vec3 rock_side = (rock_x * side_x + rock_z * side_z) / max(side_x + side_z, 0.001);
-	vec3 rock_top = texture(rock_albedo, uv).rgb;
-	vec3 rock_color = mix(rock_top, rock_side, smoothstep(0.28, 0.78, slope));
-	vec3 grass_color = texture(grass_albedo, uv).rgb;
-	vec3 dirt_color = texture(dirt_albedo, uv).rgb;
+	// Per-biome colour grading: ochre desert, dry gold steppe, lush forest,
+	// cold grey alpine and warm coastal sand, mixed by the (normalised)
+	// weights above.
+	vec3 biome_tint =
+		vec3(1.15, 1.03, 0.78) * desert_w
+		+ vec3(1.08, 1.07, 0.84) * steppe_w
+		+ vec3(0.92, 1.04, 0.86) * forest_w
+		+ vec3(0.96, 0.97, 1.04) * alpine_w
+		+ vec3(1.08, 1.01, 0.86) * coast_w;
+
+	vec3 grass_color = material_albedo(grass_albedo, uv, world_normal, slope) * macro_grass;
+	vec3 dirt_color = material_albedo(dirt_albedo, uv, world_normal, slope) * macro_dirt;
+	vec3 rock_color = material_albedo(rock_albedo, uv, world_normal, slope) * macro_rock;
 	vec3 base = grass_color * grass_w + dirt_color * dirt_w + rock_color * rock_w;
+
 	vec3 palette_tint = clamp(COLOR.rgb * 2.1, vec3(0.62), vec3(1.42));
-	base *= mix(vec3(1.0), palette_tint, 0.28) * tint;
+	base *= mix(vec3(1.0), palette_tint, 0.18) * biome_tint * tint;
 	base *= mix(0.90, 1.10, grain);
+
+	// Pseudo ambient occlusion: a broad noise field darkens hollows while the
+	// texture's own luminance darkens crevices. Compatibility has no SSAO, so
+	// this stands in for the contact shading valleys would otherwise get.
+	float cav = fbm3(world_pos.xz * 0.021 + 61.0);
+	float lum = dot(base, vec3(0.299, 0.587, 0.114));
+	float ao = mix(0.70, 1.06, smoothstep(0.28, 0.72, cav));
+	ao *= mix(0.86, 1.0, smoothstep(0.10, 0.42, lum));
+	base *= ao;
 
 	// Dry grass blades, cheaper than instancing another layer.
 	float blades = smoothstep(0.58, 0.98, value_noise(world_pos.xz * 24.0));
@@ -121,10 +179,22 @@ void fragment() {
 	float mapped_roughness = texture(grass_roughness, uv).r * grass_w
 		+ texture(dirt_roughness, uv).r * dirt_w
 		+ texture(rock_roughness, uv).r * rock_w;
-	vec3 grass_n = texture(grass_normal, uv).rgb * 2.0 - 1.0;
-	vec3 dirt_n = texture(dirt_normal, uv).rgb * 2.0 - 1.0;
-	vec3 rock_n = texture(rock_normal, uv).rgb * 2.0 - 1.0;
-	vec3 map_n = normalize(grass_n * grass_w + dirt_n * dirt_w + rock_n * rock_w);
+	mapped_roughness = clamp(mapped_roughness + (1.0 - ao) * 0.30, 0.0, 1.0);
+
+	// Two-scale normals: the material maps at tile scale plus a rotated,
+	// offset second sample that adds close-range grit the tiling alone would
+	// smooth away.
+	vec2 uv_detail = vec2(uv.y, -uv.x) * 2.7 + 0.53;
+	vec3 n_top = normalize(
+		texture(grass_normal, uv).rgb * grass_w
+		+ texture(dirt_normal, uv).rgb * dirt_w
+		+ texture(rock_normal, uv).rgb * rock_w) * 2.0 - 1.0;
+	vec3 n_detail = normalize(
+		texture(grass_normal, uv_detail).rgb * grass_w
+		+ texture(dirt_normal, uv_detail).rgb * dirt_w
+		+ texture(rock_normal, uv_detail).rgb * rock_w) * 2.0 - 1.0;
+	vec2 n_xy = n_top.xy + n_detail.xy * 0.55;
+
 	vec3 tangent = vec3(world_normal.z, 0.0, -world_normal.x);
 	if (length(tangent) < 0.01) {
 		tangent = vec3(1.0, 0.0, 0.0);
@@ -132,7 +202,7 @@ void fragment() {
 		tangent = normalize(tangent);
 	}
 	vec3 bitangent = normalize(cross(world_normal, tangent));
-	vec3 mapped_normal = normalize(world_normal + tangent * map_n.x * 0.32 - bitangent * map_n.y * 0.32);
+	vec3 mapped_normal = normalize(world_normal + tangent * n_xy.x * 0.58 - bitangent * n_xy.y * 0.58);
 	vec3 final_normal = normalize(mix(mapped_normal, world_normal, snow_mask));
 	NORMAL = normalize((VIEW_MATRIX * vec4(final_normal, 0.0)).xyz);
 	ALBEDO = base;

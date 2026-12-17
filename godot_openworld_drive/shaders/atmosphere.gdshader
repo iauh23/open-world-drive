@@ -37,24 +37,57 @@ float cloud_noise(vec2 p) {
 }
 
 void sky() {
-	float altitude = max(EYEDIR.y, 0.0);
-	float horizon_blend = smoothstep(0.015, 0.82, altitude);
+	vec3 view_dir = normalize(EYEDIR);
+	vec3 sun_dir = normalize(LIGHT0_DIRECTION);
+	float altitude = max(view_dir.y, 0.0);
+	float sun_dot = max(dot(view_dir, sun_dir), 0.0);
+	float day = clamp(sun_strength, 0.0, 1.0);
+
+	// Base gradient from horizon to zenith.
+	float horizon_blend = smoothstep(0.012, 0.78, altitude);
 	vec3 sky_color = mix(sky_horizon_color, sky_top_color, horizon_blend);
-	if (EYEDIR.y > 0.035 && cloud_cover > 0.02) {
-		vec2 cloud_uv = EYEDIR.xz / max(EYEDIR.y, 0.12);
-		// Move clouds at a visible, steady wind-like pace across the sky dome.
-		cloud_uv = cloud_uv * 1.65 + vec2(TIME * 0.010, TIME * 0.0042);
-		float noise = cloud_noise(cloud_uv);
+
+	// Horizon haze: a brightened, slightly sun-warmed band hugging the
+	// horizon line so the sky never meets the terrain on a hard colour edge.
+	float haze = 1.0 - smoothstep(0.0, 0.22, altitude);
+	sky_color = mix(sky_color, mix(sky_horizon_color, sun_tint, 0.22 * day), haze * haze * 0.55);
+
+	if (altitude > 0.02 && cloud_cover > 0.02) {
+		vec2 cloud_uv = view_dir.xz / max(view_dir.y, 0.12);
+
+		// High cirrus: stretched along the wind, thin, and drifting faster
+		// than the low deck because it sits higher.
+		vec2 uv_high = vec2(cloud_uv.x * 0.55, cloud_uv.y * 1.8) * 2.1
+			+ vec2(TIME * 0.016, TIME * 0.0065);
+		float n_high = cloud_noise(uv_high);
+		float cirrus = smoothstep(0.60 - cloud_cover * 0.16, 0.88 - cloud_cover * 0.16, n_high);
+		cirrus *= smoothstep(0.05, 0.38, altitude);
+		vec3 cirrus_color = mix(cloud_color * 0.55, mix(cloud_color, sun_tint, 0.45), day);
+		sky_color = mix(sky_color, cirrus_color, cirrus * 0.40);
+
+		// Low cumulus deck: the main layer, with a sun-facing scatter rim so
+		// cloud edges nearest the sun glow warm instead of staying flat grey.
+		vec2 uv_low = cloud_uv * 1.55 + vec2(TIME * 0.010, TIME * 0.0042);
+		float n_low = cloud_noise(uv_low);
 		float threshold = 0.81 - cloud_cover * 0.38;
-		float cloud = smoothstep(threshold, threshold + 0.11, noise);
-		cloud *= smoothstep(0.045, 0.35, altitude);
-		vec3 illuminated_cloud = mix(cloud_color * 0.36, cloud_color, clamp(sun_strength, 0.0, 1.0));
-		illuminated_cloud = mix(illuminated_cloud, sky_horizon_color * 1.15, 1.0 - smoothstep(0.04, 0.42, altitude));
-		sky_color = mix(sky_color, illuminated_cloud, cloud * 0.88);
+		float cloud = smoothstep(threshold, threshold + 0.13, n_low);
+		cloud *= smoothstep(0.035, 0.30, altitude);
+
+		float scatter = pow(sun_dot, 5.0);
+		float rim = cloud * (1.0 - smoothstep(threshold, threshold + 0.22, n_low));
+		vec3 base_lit = mix(cloud_color * 0.36, cloud_color, day);
+		base_lit = mix(base_lit, sky_horizon_color * 1.12, 1.0 - smoothstep(0.04, 0.42, altitude));
+		vec3 rim_lit = base_lit * 0.62 + sun_tint * 0.72;
+		vec3 lit_cloud = mix(base_lit, rim_lit, clamp(rim * 2.4 * scatter * day, 0.0, 0.85));
+		sky_color = mix(sky_color, lit_cloud, cloud * 0.88);
 	}
-	float sun_dot = max(dot(normalize(EYEDIR), normalize(LIGHT0_DIRECTION)), 0.0);
-	float disk = pow(sun_dot, 1800.0) * sun_strength;
-	float halo = pow(sun_dot, 48.0) * sun_strength * 0.18;
-	sky_color += sun_tint * (disk * 3.0 + halo);
+
+	// Sun: tight disk, a mid glow, and a wide warm scatter that tints the sky
+	// around the sun without washing out the whole dome.
+	float disk = pow(sun_dot, 2600.0) * day;
+	float glow = pow(sun_dot, 120.0) * day * 0.14;
+	float halo = pow(sun_dot, 12.0) * day * 0.16;
+	sky_color += sun_tint * (disk * 3.2 + glow + halo);
+
 	COLOR = sky_color;
 }
