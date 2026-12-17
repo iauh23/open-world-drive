@@ -332,6 +332,8 @@ repeated.
 - **Downshifts at 0–1 km/h while on the roof:** the auto-shift runs regardless
   of `grounded`/up-down state. Cosmetic but noisy — gate shift decisions on
   `grounded` and `up_direction.dot(Vector3.UP) > 0`.
+  *Fixed after the report: the downshift branch now also requires
+  `up_direction.dot(Vector3.UP) > FLIP_RECOVER_DOT`.*
 
 ### Vehicle / world
 - **Roof flips are easy** (3 in one 150 s run, mountain area). The 2.5 s
@@ -340,9 +342,13 @@ repeated.
 - **Car sinks below sea level off the causeway ends** before the `y < −6`
   respawn fires. A water-line trigger (respawn when `y < sea level + margin`
   while off-road) would fire earlier and look intentional.
+  *Fixed after the report: the recovery check respawns once the body sinks
+  below `sea_level − 0.5 m` (wired from `WorldSpec.sea_level`).*
 - **"Reset, no road index":** the nearest-road lookup failed after a flip.
   Needs a fallback (last-known-good index or a coarse global search) so `R`
   never dead-ends.
+  *Fixed after the report: `_on_respawn` remembers the last successful road
+  hit and falls back to it before the spawn point.*
 - **Trees clip the chase camera** in the forest biome. Camera collision or
   near-camera tree cull.
 
