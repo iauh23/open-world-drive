@@ -1,7 +1,9 @@
 # Open World Drive — Godot 4
 
 <p align="center">
-  <img src="docs/screenshots/hero.gif" width="100%" alt="Driving clip: the supercar runs a causeway bridge at 170+ km/h through five biomes on an 8 km island">
+  <img src="docs/screenshots/storm_night.png" width="32.5%" alt="Night storm: headlights on a rain-soaked road at 01:55, 68% grip">
+  <img src="docs/screenshots/dust_storm_desert.png" width="32.5%" alt="Dust storm in the desert biome, 38 m/s crosswind">
+  <img src="docs/screenshots/fog_forest.png" width="32.5%" alt="Fog rolling through the forest biome under an overcast sky">
 </p>
 
 A complete, runnable open-world driving sandbox for **Godot 4.8**: a procedurally
