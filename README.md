@@ -1,5 +1,24 @@
 # Open World Drive — Godot 4
 
+<p align="center">
+  <img src="docs/screenshots/02_coast.jpg" width="100%" alt="Coast biome: the road runs along the beach with the ocean to the right and a mountain range on the horizon">
+</p>
+
+A complete, runnable open-world driving sandbox for **Godot 4.3+**: a procedurally
+generated 8 km island, 30.9 km of banked roads carved through five biomes, a
+raycast-suspension AWD supercar with Pacejka tyres, and a feel-tuned steering model
+— all code-built, zero addons, Compatibility renderer so it runs on integrated
+graphics.
+
+**[▶ Play on Windows](../../releases)** &nbsp;·&nbsp;
+[Playtest report](PLAYTEST_REPORT.md) &nbsp;·&nbsp;
+[Source](godot_openworld_drive/)
+
+<p align="center">
+  <img src="docs/screenshots/01_forest_valley.jpg" width="48.5%" alt="Forest valley with the road winding through it">
+  <img src="docs/screenshots/03_forest_hillside.jpg" width="48.5%" alt="Forest hillside">
+</p>
+
 A complete, runnable open-world driving sandbox for **Godot 4.3+**. All game logic is
 GDScript against Godot's built-in nodes — no binary assets, no third-party runtime code.
 It defaults to the Compatibility renderer, which avoids a first-frame Vulkan crash
@@ -178,6 +197,28 @@ lift-off oversteer appear on their own. `μ` comes from
 `Weather.grip_multiplier` (wetness, snow, temperature) and drops to 62 % off the
 road; the handbrake cuts rear `μ` by 55 % to break traction.
 
+### Steering feel
+
+The rack is not a `move_toward` — a Forza-style stack sits on top of it, and every
+stage is probe-verified headlessly (wind-in 9.8° → 27.0° with a decaying rate,
+return 27.0° → 0.000°, no jitter through either transition):
+
+1. **Tyre relaxation length** — the contact patch's slip angle catches up over
+   ~0.45 m of travel (per-wheel first-order lag) instead of snapping into Pacejka.
+2. **Exponentially eased rack** — wind-in and return are proportional to the
+   remaining angle (gains 7.0 / 5.5 s⁻¹, floors 24°/s in and 16°/s out; the old
+   constant slew rates are now caps). Fast off the mark, soft into lock, no dead
+   stop on release.
+3. **Soft-knee speed sensitivity** — the lock falloff exponent is 1.35: full lock
+   is held close to standstill and only drops away past half the 85 m/s reference.
+4. **Camera lead** — the chase camera's look point swings toward the turn inside
+   (up to 0.55 m at full lock, speed-gated, low-passed with the rack) and chase
+   stiffness gets a +3.5/s boost while the wheel is turned.
+5. **Damped yaw assist** — the stability assist is PD on yaw error with a clamped D
+   term, so it resists over-rotation without fighting the driver.
+
+All of it is exposed live in the F2 tuning menu.
+
 **Rest and gradients.** An automatic car left alone must not roll away. Two separate
 mechanisms handle it: `RoadNetwork.choose_start()` picks the flattest, straightest sample
 of the whole network for the starting grid (sample 0 happened to sit on a 10° grade, and
@@ -271,6 +312,9 @@ cost only):
 
 * Frame CPU: **6.9 ms** (~145 fps) with 69 chunks, ~16 k prop instances and the
   background mesh loaded.
+* Windowed 1080p on the same machine (Iris Xe, Compatibility): **156–249 draw
+  calls, 0.7–3.5 M triangles, 248 MB VRAM, 32–67 ms CPU** (24–55 fps) — draws and
+  VRAM are comfortable; CPU frame time is the binding constraint.
 * Chunk generation: **~21 ms** per chunk on a worker thread; 2 dispatched and 2
   committed per frame, so the main thread never blocks on it.
 * Background terrain: **91 k verts in ~264 ms**, once, on a worker thread at startup.
@@ -296,3 +340,10 @@ cost only):
   trees.
 * Rain and snow are camera-attached particle volumes; they do not interact with
   the car's aero beyond the wind vector.
+
+## Credits and license
+
+* Ground textures: [Poly Haven](https://polyhaven.com) (CC0), 2K.
+* Everything else — terrain, roads, props, car, shaders, UI, minimap — is
+  generated in code at runtime.
+* Code: MIT, see [LICENSE](LICENSE).
