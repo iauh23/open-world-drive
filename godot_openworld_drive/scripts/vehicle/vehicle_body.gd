@@ -182,6 +182,9 @@ const UPRIGHT_RESET_DOT := 0.5
 
 var wheels: Array = []
 var road_network: RoadNetwork = null
+## Ocean surface height, set by main from WorldSpec.sea_level. Anything the
+## car body sinks below is drowned, not merely fallen.
+var sea_level := 0.0
 
 var throttle := 0.0
 var brake_input := 0.0
@@ -486,9 +489,12 @@ func _update_transmission(delta: float) -> void:
 		# it points. Mid-slide (spins, drifts, sideways on the causeway) the
 		# signed speed collapses while total velocity is huge, and the old
 		# code happily dropped gears and shoved a taller ratio into the
-		# contact patch.
+		# contact patch. A car on its roof reads the same way — the speed
+		# check alone let the box re-ratio while the flip-respawn was still
+		# counting down — so orientation gates it too.
 		var aligned := absf(speed_ms) > 0.6 * linear_velocity.length()
-		if aligned:
+		var upright := global_transform.basis.y.dot(Vector3.UP) > FLIP_RECOVER_DOT
+		if aligned and upright:
 			gear -= 1
 			shift_timer = maxf(shift_timer, DOWNSHIFT_TORQUE_CUT)
 			gear_changed.emit(gear)
@@ -796,9 +802,11 @@ func _check_recovery(delta: float) -> void:
 			_flip_timer = 0.0
 			request_respawn.emit()
 
-	# Fell through the world or drove into the sea: the road network is always
-	# generated above +4 m, so anything below -6 m is unrecoverable.
-	if global_position.y < -6.0:
+	# Fell through the world or drove into the sea: the body is drowned once
+	# it clears the water surface by a margin (splash and beach shallows do
+	# not count). The old -6 m threshold let the car sink six metres under
+	# before the road network's nearest-point query could put it back.
+	if global_position.y < sea_level - 0.5:
 		request_respawn.emit()
 		return
 

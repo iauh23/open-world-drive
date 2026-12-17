@@ -299,6 +299,7 @@ func _spawn_car() -> void:
 	car = VehicleBody.new()
 	car.name = "Player"
 	car.road_network = roads
+	car.sea_level = spec.sea_level
 	add_child(car)
 	car.global_transform = Transform3D(_spawn.basis, _spawn.origin + Vector3(0.0, 1.1, 0.0))
 	car.request_respawn.connect(_on_respawn)
