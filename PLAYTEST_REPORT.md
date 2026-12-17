@@ -21,6 +21,31 @@ injecting real input actions, driving pure-pursuit along the road centerline, lo
 | 7 | Low | Level design: the causeway at (2180, 2000) is a spin trap — all 4 phantom reverses and 2 cliff falls happened on the same 200 m of road |
 | — | Info | Perf: avg 30 fps (21–40) on Iris Xe, 1.5 M tris, 204 draws, 314 ms background-terrain hitch |
 
+## Finding status (2026-12-17)
+
+What the 2026-12-16 fixes resolved, what was fixed since, and what still needs eyes:
+
+| Finding | Status |
+|---|---|
+| 1. Phantom reverse at speed | **Fixed + verified** — zero R rows in the 150 s re-run; the 12-17 bot run also never saw a phantom R (the R it did hit at −137 km/h was the *spin* itself) |
+| 2. Gears 4–7 dead | **Fixed (ratios rescaled) + verified** — 4 engages at 135.7 km/h, 5 at 185.0 km/h (both measured, 12-17); 6–7 need 330 km/h, dead by design. *See the formula correction in Bug 2* |
+| 3. Roof-crawl defeats flip recovery | **Fixed** — hysteretic 2.5 s timer (no speed condition); re-verified: roof at t=120.55 → respawned by t=125 |
+| 4. 52 km/h rollover from 3→1 | **Fixed (0.25 s shift torque cut) + verified** — no flip across the 12-17 cascade rows |
+| 5. R→forward gate has no speed bound | **Fixed + verified** — `absf(speed_ms) < 4.0` guard; only low-speed 2→1/4→1 remain |
+| 6. Reverse pedal coupling | **Documented** — convention noted in class header + both call sites; re-mapping is an option, not a bug |
+| 7. Causeway spin trap | **Open (level design)** — the 12-17 bot spun there too; widening/guardrails still a candidate |
+| RPM one-gear-taller anomaly | **Corrected** — not an anomaly: the report's check used the *target* gear's ratio; upshifts match `8000/(27.285 × current_ratio × 3.55)` exactly (1→2 at 50.3, 3→4 at 135.7, 4→5 at 185.0 km/h). See Bug 2 |
+| Downshifts on the roof at 0–1 km/h | **Fixed** — downshift branch requires `up_direction.dot(Vector3.UP) > FLIP_RECOVER_DOT` |
+| Sinks below sea level before respawn | **Fixed** — recovery fires below `sea_level − 0.5 m` |
+| "Reset, no road index" after a flip | **Fixed** — last-known-good road index fallback in `_on_respawn` |
+| Roof flips easy in the mountains | **Open** — suspension/stabiliser tuning candidate |
+| Trees clip the chase camera | **Open** — camera collision or near-camera tree cull; needs a windowed F5 to confirm |
+| Brake lights glow in daylight while accelerating | **Open** — verify emission is now scaled by `brake_input` |
+| 2D steering wheel clipped at the corner | **Open** — verify the inset anchor visually |
+| Weather/sky decoupling (dust under clear sky) | **Open** |
+| Iris Xe forest perf (27 fps, 3.7 M tris) | **Open** — headless runs don't measure GPU; needs windowed/export testing |
+| Run-1 window vanished after shot 07 | **Open** — process artifact; re-run with liveness polling |
+
 ---
 
 ## Bug 1 — Reverse at 156 km/h (the big one)
@@ -100,6 +125,15 @@ The car misses its own 4th gear by **0.35 m/s (0.9 %)**. Gears 4–7 (ratios 1.2
 are never reached; theoretical 7th-gear redline is 445 km/h. The headline "177.8 km/h
 despite the bot's 52 km/h target" is therefore *both* the bot's unit bug **and** the
 game's true top speed — they coincidentally match at ~52 (m/s vs km/h).
+
+> **Addendum (2026-12-17).** The per-gear rpm table and the 179.1 km/h figure were
+> computed from the *pre-fix* 3rd-gear ratio. The 12-17 bot run's upshifts — 3→4 at
+> **135.7 km/h** and 4→5 at **185.0 km/h** — match
+> `8000 / (27.285 × current_gear_ratio × 3.55)` exactly. (An earlier correction of this
+> report recomputed them with the *target* gear's ratio and concluded the formula was
+> one gear off — it isn't; the report's own formula was always right, only its 3rd-gear
+> ratio was stale.) With the rescaled ratios, gears 1–5 all engage; 6–7 are dead by
+> design (5→6 needs 330 km/h, past the drag wall).
 
 ### Fix — two options
 
@@ -388,3 +422,41 @@ the causeway, stderr clean.
 3. Perf pass on the forest biome (3.7 M tris) + Quality-knob check.
 4. Small-fix batch: brake-light emission by input, 2D wheel inset,
    grounded/up-down gate on auto-shift, water-line respawn, camera-tree clip.
+
+## 0–100 / top-speed bot run (2026-12-17)
+
+A second, purpose-built bot (`tools/playtest/accel_bot.gd`, gated on `OWD_ACCEL`,
+logged every 0.25 s to `accel.csv` + `stdout.log`) re-armed as a temporary autoload,
+run headless from spawn: full throttle, no steering, no brakes. 7957 telemetry rows.
+
+**Measured results:**
+
+- **0–100 km/h: 2.66 s** (100 km/h = 27.8 m/s, reached at t = 2.66 s from the log).
+- **195.9 km/h observed peak — but this is a crash speed, not the drag wall.** The
+  CSV shows the peak at t = 10.49 s with on_road = 1, brake = 0, and rpm still
+  *climbing*; two seconds later the car is at −137 km/h in 1st gear at 950 rpm —
+  it spun, and the spin/respawn cycle repeats every ~16 s (the un-steered bot
+  wanders off the road and flips on the causeway shoulders, the known
+  "roof flips are easy" finding). The honest claim is therefore:
+  *"0–100 in 2.66 s; 195.9 km/h before it spun."* 5th gear at the peak reads
+  6181 rpm — nowhere near the 8000-rpm 5→6 shift (330 km/h), and the run never
+  reaches the 150 s run's ~178 km/h "coasting at the wall" signature because the
+  bot spins first.
+- **Gearbox confirmation:** 1→2 at 50.3 km/h, 3→4 at 135.7, 4→5 at 185.0 — all
+  match `8000 / (27.285 × current_ratio × 3.55)` (see the Bug 2 addendum). Gears
+  1–5 engage; 6–7 are overdrive, dead by design.
+
+**Re-arm recipe (headless, no window):**
+
+```powershell
+# 1. copy the bot into the inner project and register it as an autoload
+Copy-Item tools\playtest\accel_bot.gd godot_openworld_drive\tools\accel_bot.gd
+#    project.godot [autoload]: AccelBot="*res://tools/accel_bot.gd"
+# 2. run
+$env:OWD_ACCEL="1"; $env:OWD_ACCEL_OUT="<out dir>"
+tools\Godot_v4.8-stable_win64.exe --headless --path godot_openworld_drive res://scenes/main.tscn
+# 3. revert: delete the inner tools/ dir + the autoload line (file returns to HEAD)
+```
+
+Benign exit note: the run ends with a 10-instance leak warning and exit code 1 —
+the bot's timers outlive the scene; no in-run errors.
