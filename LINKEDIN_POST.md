@@ -2,8 +2,8 @@
 
 ## Media plan
 
-- **Images:** carousel of 4, coast first (hook): `02_coast.jpg`,
-  `01_forest_valley.jpg`, `03_forest_hillside.jpg`, `04_forest_pass.jpg`
+- **Images:** the 4 tour screenshots were removed (poor quality — car not
+  framed well); attach `social_preview.png` or the video instead
 - **Video:** `open-world-drive.mp4` (720p, ~50 s drive) — attach in the post if
   the composer allows images + video together; otherwise video + repo link go in
   the **first comment**

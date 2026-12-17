@@ -14,11 +14,6 @@ graphics.
 [Playtest report](PLAYTEST_REPORT.md) &nbsp;·&nbsp;
 [Source](godot_openworld_drive/)
 
-<p align="center">
-  <img src="docs/screenshots/01_forest_valley.jpg" width="48.5%" alt="Forest valley with the road winding through it">
-  <img src="docs/screenshots/03_forest_hillside.jpg" width="48.5%" alt="Forest hillside">
-</p>
-
 A complete, runnable open-world driving sandbox for **Godot 4.8**. All game logic is
 GDScript against Godot's built-in nodes — no binary assets, no third-party runtime code.
 It defaults to the Compatibility renderer, which avoids a first-frame Vulkan crash
