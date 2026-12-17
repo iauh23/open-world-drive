@@ -7,9 +7,3 @@ tools/
 
 # Godot runtime logs (written inside the project at runtime)
 godot_openworld_drive/Godot/
-
-# Editor plugins removed after the Terrain3D migration (AssetLib re-addable)
-addons/
-
-# Scratch / notes
-qwen/
