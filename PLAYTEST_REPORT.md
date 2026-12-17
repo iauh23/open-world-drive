@@ -242,10 +242,10 @@ Re-armed the bot as a 4th autoload and re-ran the identical 150 s route. Telemet
 | Bug | Original evidence | Post-fix evidence |
 |---|---|---|
 | 1. Phantom R at speed | R engaged at 156/123/92/141 km/h on the causeway | zero R rows all run; max speed 180 km/h |
-| 2. Gears 4-7 dead | 4 never engaged, topped out in 3 | 4 engages at 136-138 km/h (5+ need 185/250/330, past the ~180 km/h drag wall � by design) |
+| 2. Gears 4-7 dead | 4 never engaged, topped out in 3 | 4 engages at 136-138 km/h (5+ need 185/250/330, past the ~180 km/h drag wall — by design) |
 | 3. Roof-crawl | stuck on roof until manual reset | flip at t=120.55, on its roof 3x, respawned by t=125 and driving away from 1st |
 | 4. 52 km/h rollover from 3->1 | torque snap rolled the car at 52 km/h | 4->3->2->1 cascades at 43/39/32 and 19/16/14 km/h, 0.25 s torque cut per shift, no flip |
-| 5. R->forward gate | W out of R at 100+ km/h engaged 1st | only low-speed downshifts remain (2->1 at 3-5 km/h, 4->1 at 1.3 km/h � both legitimate) |
+| 5. R->forward gate | W out of R at 100+ km/h engaged 1st | only low-speed downshifts remain (2->1 at 3-5 km/h, 4->1 at 1.3 km/h — both legitimate) |
 | 6. Reverse pedal coupling | convention undocumented | S=R-throttle / W=R-brake documented in class header + both call sites |
 
 Bot reverted: playtest_bot.gd removed from the project, project.godot autoload restored. Only vehicle_body.gd remains modified.
@@ -301,3 +301,84 @@ comfortable; CPU frame time is the binding constraint.
 - Final headless boot: clean, no script errors, no bot
 - Modified, uncommitted: `vehicle_body.gd`, `chase_camera.gd`, `tuning_menu.gd`, `hud.gd`,
   `terrain.gdshader`, `atmosphere.gdshader`, 9 terrain jpgs, terrain README
+
+---
+
+## Open findings (consolidated from the second playtest phase)
+
+The findings below came from a later drive-bot phase (two 150 s runs, manual
+keybd injection, plus a launch test of the standalone exe; Intel Iris Xe,
+gl_compatibility, 1294×758). Items already resolved by the fixes above are not
+repeated.
+
+### Performance
+- Avg **27 fps**, min 8, max 40 (531 samples). F3 overlay: cpu 62–128 ms/frame,
+  **3.7 M triangles** at the forest end of the loop. The 18 fps hitch at
+  t≈8.6–9.4 (run 1) and the 8 fps floor are the only per-run variance
+  observed; everything else reproduced.
+- Iris Xe + gl_compatibility is CPU-bound on draw calls. Levers, in order:
+  triangle/instance count in the forest biome, chunk instance batching,
+  far-terrain LOD. The Quality knob (added this pass) should be exercised
+  with F2 to confirm it moves the needle.
+
+### Gearbox
+- **RPM one-gear-taller anomaly:** needle slope 87.6 rpm per km/h vs the other
+  run's 142.6 — ratio **0.614 = 3.30/5.40**, exactly one gear, sustained over
+  2.6 s of full throttle (a needle lag would only distort the transient).
+  Both runs shifted 1→2 at implied 8000 rpm, so the auto-shift decision path
+  is self-consistent. The only difference between the runs was the 18 fps
+  hitch, so it may be hitch-coupled rather than deterministic. Repro: re-run
+  the bot on the fixed build and watch the first launch.
+- **Downshifts at 0–1 km/h while on the roof:** the auto-shift runs regardless
+  of `grounded`/up-down state. Cosmetic but noisy — gate shift decisions on
+  `grounded` and `up_direction.dot(Vector3.UP) > 0`.
+
+### Vehicle / world
+- **Roof flips are easy** (3 in one 150 s run, mountain area). The 2.5 s
+  hysteretic flip recovery works, but the mountain shoulders catch the car and
+  roll it. Suspension/stabiliser tuning candidate.
+- **Car sinks below sea level off the causeway ends** before the `y < −6`
+  respawn fires. A water-line trigger (respawn when `y < sea level + margin`
+  while off-road) would fire earlier and look intentional.
+- **"Reset, no road index":** the nearest-road lookup failed after a flip.
+  Needs a fallback (last-known-good index or a coarse global search) so `R`
+  never dead-ends.
+- **Trees clip the chase camera** in the forest biome. Camera collision or
+  near-camera tree cull.
+
+### Visual / HUD
+- **Brake/tail lights at full glow in broad daylight** while *accelerating*:
+  the rear light bar emits regardless of brake input. Scale emission by
+  `brake_input` (keep a dim running-light base).
+- **2D steering wheel is a quarter-arc clipped at the screen corner** (every
+  screenshot, bottom-right). Inset the anchor so the full wheel is visible.
+- **Weather cycles every ~15 s** at the demo pace. And a dust storm showed
+  wind 35 m/s under a **clear blue sky**: the storm visuals and the sky state
+  are not coupled.
+
+### Process
+- **Run-1 window vanished after shot 07** (handbrake + C) with no crash
+  output. The second-half key injection (C cameras, T, F3, F2, R) never
+  captured; needs a re-run with window-liveness polling.
+
+## Release state (at consolidation)
+
+| Artifact | Size | Notes |
+| --- | --- | --- |
+| `OpenWorldDrive-0.1.0-win64.zip` | 109 MB | the exe alone — playable release |
+| source zip | 79 MB | repo mirror; PLAY.bat works from extraction |
+| git | 12+ commits on `master` | initial commit → gearbox fix → export preset → playtest → photorealism + steering rework |
+
+Exe launch test: window up in ~1 s, world build 277 ms (11930 road samples,
+30.9 km, 9 chunks, 91249 far-terrain verts), 20 s of held W drove the car up
+the causeway, stderr clean.
+
+## Suggested next steps
+
+1. Re-run the 150 s bot on the fixed build — settles the rpm anomaly
+   (deterministic vs hitch-coupled).
+2. Second-half key run (C/T/F3/F2/R) with liveness polling; covers the
+   tuning menu and camera modes for the first time.
+3. Perf pass on the forest biome (3.7 M tris) + Quality-knob check.
+4. Small-fix batch: brake-light emission by input, 2D wheel inset,
+   grounded/up-down gate on auto-shift, water-line respawn, camera-tree clip.
