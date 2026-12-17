@@ -45,7 +45,7 @@ each) verify it all. 8 km island, 30.9 km of road, 248 MB VRAM and 32-67 ms
 CPU at 1080p on integrated graphics.
 
 Repo + a playable Windows build + the full playtest report:
-https://github.com/<OWNER>/open-world-drive
+https://github.com/iauh23/open-world-drive
 
 #GodotEngine #GameDev #IndieDev #VehiclePhysics #OpenWorld
 
@@ -54,4 +54,4 @@ https://github.com/<OWNER>/open-world-drive
 ## First comment
 
 Playable Windows build + full playtest report (probe numbers, tour shots,
-frame data): https://github.com/<OWNER>/open-world-drive
+frame data): https://github.com/iauh23/open-world-drive
