@@ -17,7 +17,7 @@ graphics.
 [Source](godot_openworld_drive/)
 
 All game logic is GDScript against Godot's built-in nodes — no third-party runtime
-code; the only binary assets are a CC0 Poly Haven ground texture set and a CC0 car GLB.
+code; the only binary game assets are a CC0 Poly Haven ground texture set and a CC0 car GLB.
 It defaults to the Compatibility renderer, which avoids a first-frame Vulkan crash
 observed on Intel Iris Xe; Forward+ can be selected in Project Settings on systems where
 Vulkan is stable:
@@ -26,12 +26,12 @@ Vulkan is stable:
 |---|---|---|
 | Scenery | Biome-classified island heightfield (desert / steppe / forest / alpine / coast), 11 prop types scattered per chunk with slope/altitude/road/biome masks | `scripts/world/terrain_sampler.gd`, `terrain_palette.gd`, `terrain_job.gd`, `prop_library.gd` |
 | Roads | Closed Catmull-Rom loops, height-smoothed, curvature-driven banking, lane markings + verges, own collision ribbon | `scripts/world/road_network.gd`, `road_builder.gd` |
-| Dynamic weather | 7 presets, day/night cycle, rain/snow/dust/fog/lightning, accumulating snow and wetness, crosswind | `scripts/weather/weather_manager.gd` |
+| Dynamic weather | 7 presets, day/night cycle, rain/snow/dust/fog/lightning, accumulating wetness and a blended snow-cover visual, crosswind | `scripts/weather/weather_manager.gd` |
 | Air resistance | Air-density-corrected drag per body axis, crosswind side force at the centre of pressure, speed² downforce split front/rear | `scripts/vehicle/vehicle_body.gd` |
 | Open-world streaming | Threaded chunk jobs, 3 LODs, skirts to hide seams, sync chunk under the car, budgets per frame | `scripts/world/chunk_streamer.gd` |
 | Horizon | Static whole-map background mesh + distant peak ring to ~6 km, view-clipped under the streamed ring | `scripts/world/far_terrain.gd` |
 | Custom vehicle physics | Raycast suspension + springs/dampers/anti-roll + slip-based Pacejka tyres + friction circle + 7-speed gearbox | `scripts/vehicle/vehicle_body.gd` |
-| The car | Mid-engine all-wheel-drive supercar: 720 Nm, 8500 rpm, 0-100 km/h in ~3 s, ~338 km/h top speed, active aero downforce | `scripts/vehicle/vehicle_body.gd` |
+| The car | Mid-engine all-wheel-drive supercar: 720 Nm, 8500 rpm, speed-dependent aero downforce | `scripts/vehicle/vehicle_body.gd` |
 
 Everything is generated from a single integer seed: terrain, roads, props and the
 starting grid position all rebuild identically, so nothing has to be saved.
@@ -90,7 +90,7 @@ scripts/world/terrain_palette.gd  biome classification + ground colour, shared b
 scripts/world/far_terrain.gd    static background terrain + distant peaks
 scripts/world/road_network.gd   road centreline, banking, spatial hash, queries
 scripts/world/road_builder.gd   ribbon + verge mesh with UVs for the road shader
-scripts/world/road_carver.gd    shared cut-and-fill corridor applied to streamed and baked terrain
+scripts/world/road_carver.gd    shared cut-and-fill corridor applied to streamed terrain chunks
 scripts/world/terrain_job.gd    one chunk of work (runs on a worker thread)
 scripts/world/chunk_streamer.gd LOD ring, job queue, collision, unloading
 scripts/world/mesh_builder.gd   procedural mesh primitives with auto winding
@@ -99,7 +99,7 @@ scripts/world/prop_batch.gd     instance lists for one prop type
 
 scripts/vehicle/vehicle_body.gd  suspension, tyres, engine, aero, visuals
 scripts/vehicle/wheel_config.gd  per-corner spring/geometry data
-scripts/camera/chase_camera.gd   4 camera modes with collision avoidance
+scripts/camera/chase_camera.gd   4 camera modes, obstacle avoidance in chase mode
 scripts/ui/hud.gd                speedo, gear, weather readout, minimap
 scripts/ui/tuning_menu.gd        F2 live tuning overlay for VehicleBody exports
 scripts/audio/driving_audio.gd   procedural engine, wind and tyre audio
@@ -162,20 +162,22 @@ d > half_width + 62 m  → lerp back to the natural field over 46 m (smoothstep)
 
 The road mesh is drawn at `road_height + 0.10` and carries its own trimesh
 collision, so the tyres ride the ribbon rather than the coarse terrain triangles
-underneath it. The stamping happens inside `RoadCarver.apply()`, shared by
-streamed chunks and the baked background mesh.
+underneath it. The stamping happens inside `RoadCarver.apply()`, which only the
+streamed chunks call — `far_terrain.gd` samples the raw height function, so the
+distant plate shows the *un-carved* terrain and the carved shelf only matters
+where the car actually drives.
 
 ### Streaming
 
 ```
-view_radius 4  →  9×9 chunk ring, ~60 chunks after the circular mask
+view_radius 4  →  9×9 chunk ring, ~69 eligible chunks after the circular mask
 LOD 0: 65×65 verts,  LOD 1: 33×33,  LOD 2: 17×17
 lod_distances = [420, 900, 1600] m
 ```
 
 * Jobs run on `WorkerThreadPool`; only the `ArrayMesh` build happens on the main
   thread (2 per frame) so GPU uploads never hitch.
-* Every chunk and its 8 neighbours within `collision_radius` get a
+* Every chunk and its 5×5 neighbourhood within `collision_radius` (2) get a
   `ConcavePolygonShape3D`. The chunk directly under the car is generated
   **synchronously** if it is missing — a single frame of missing ground would
   drop the car through the world.
@@ -249,13 +251,13 @@ v_air = velocity − Weather.wind              ← crosswind included
 q   = ½·ρ·|v_air|
 
 drag_body = −q · (A_side·v_x,  A_top·v_y,  A_front·v_z)   in body space
-downforce = ½·ρ·C_L·A·v_forward²   split 45 % front / 55 % rear
+downforce = ½·ρ·C_L·A·v_forward²   split 44 % front / 56 % rear
 F_side applied at the centre of pressure, not the centre of mass
 ```
 
 That last line is what makes a crosswind *weathervane* the car instead of just
-pushing it sideways. Defaults: `A_front = 0.70 m²`, `A_side = 1.55 m²`,
-`C_L·A = 0.95 m²` → ~1.5 kN of drag and ~2 kN of downforce at 220 km/h, so top
+pushing it sideways. Defaults: `A_front = 0.80 m²`, `A_side = 1.35 m²`,
+`C_L·A = 2.10 m²` → ~1.8 kN of drag and ~4.8 kN of downforce at 220 km/h, so top
 speed emerges from the torque curve instead of being clamped.
 
 ### Weather coupling
@@ -273,8 +275,10 @@ leaves the road slippery for a while after it stops — grip goes 100 % → 66 %
 
 ## Tuning
 
-All knobs live in `WorldSpec` (world) and the `@export` blocks of `VehicleBody`
-(car). The ones worth touching first:
+All knobs live in `WorldSpec` (world), the `@export` blocks of `VehicleBody`
+(car), and the per-corner `WheelConfig` objects the car builds in
+`_make_wheel_configs()` (spring rates, anti-roll, geometry). The ones worth
+touching first:
 
 | Parameter | Default | Effect |
 |---|---|---|
@@ -288,9 +292,9 @@ All knobs live in `WorldSpec` (world) and the `@export` blocks of `VehicleBody`
 | `far_peak_height` | 520 m | height of the distant coast range |
 | `road_shelf` | 62 m | width of the graded shelf either side of the carriageway |
 | `road_shelf_degrees` | 24° | steepness of the cone the terrain is clamped into |
-| `downforce_area` | 0.95 | aero grip; raise to 2.5 for a race car |
-| `drag_area_front` | 0.70 | top speed |
-| `spring_rate` | 38 kN/m | body control vs. comfort |
+| `downforce_area` | 2.10 | aero grip (`C_L·A`, m²); raise toward 3.5 for a race car |
+| `drag_area_front` | 0.80 | top speed |
+| `spring_rate` | 54 / 62 kN/m | per corner (front / rear) in `WheelConfig`; body control vs. comfort |
 | `pacejka_b` | 10.2 | how sharp the grip peak is (higher = more abrupt) |
 | `auto_shift` | true | `G` switches to manual |
 
@@ -322,11 +326,13 @@ chunk material keeps `cull_radius = 0.0` and is never clipped.
 
 ## Performance notes
 
-Measured on the development machine (Intel Iris Xe, Compatibility renderer, headless CPU
-cost only):
+Measured on the development machine (Intel Iris Xe, Compatibility renderer).
+The two headline numbers are different measurements and should be read
+separately: **CPU cost** (headless, no GPU) and **frame rate** (windowed
+1080p, GPU included):
 
-* Frame CPU: **6.9 ms** (~145 fps) with 69 chunks, ~16 k prop instances and the
-  background mesh loaded.
+* Headless CPU timing: frame CPU **6.9 ms** (~145 fps) with 69 chunks, ~16 k
+  prop instances and the background mesh loaded.
 * Windowed 1080p on the same machine (Iris Xe, Compatibility): **156–249 draw
   calls, 0.7–3.5 M triangles, 248 MB VRAM, 32–67 ms CPU** (24–55 fps) — draws and
   VRAM are comfortable; CPU frame time is the binding constraint.
@@ -351,8 +357,8 @@ cost only):
   loops, weld the centreline samples at the seam) — the terrain blend already
   handles overlapping influence correctly because it keeps the *nearest* target.
 * No tunnels or bridges: a road always follows the smoothed ground.
-* The camera raycasts against terrain only (layer 1), so it can clip through
-  trees.
+* The chase camera's avoidance raycasts hit terrain only (layer 1), so the
+  camera can clip through trees.
 * Rain and snow are camera-attached particle volumes; they do not interact with
   the car's aero beyond the wind vector.
 
