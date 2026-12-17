@@ -1,5 +1,6 @@
 @echo off
-rem Launch Open World Drive with the bundled Godot 4.8 editor (play mode).
+rem Launch Open World Drive with the downloaded Godot 4.8 editor (play mode).
+rem tools/ is gitignored — put Godot_v4.8-stable_win64.exe there first.
 setlocal
 set "GODOT=%~dp0tools\Godot_v4.8-stable_win64.exe"
 set "PROJECT=%~dp0godot_openworld_drive"

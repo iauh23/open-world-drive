@@ -14,8 +14,8 @@ graphics.
 [Playtest report](PLAYTEST_REPORT.md) &nbsp;·&nbsp;
 [Source](godot_openworld_drive/)
 
-A complete, runnable open-world driving sandbox for **Godot 4.8**. All game logic is
-GDScript against Godot's built-in nodes — no binary assets, no third-party runtime code.
+All game logic is GDScript against Godot's built-in nodes — no third-party runtime
+code; the only binary assets are a CC0 Poly Haven ground texture set and a CC0 car GLB.
 It defaults to the Compatibility renderer, which avoids a first-frame Vulkan crash
 observed on Intel Iris Xe; Forward+ can be selected in Project Settings on systems where
 Vulkan is stable:
@@ -69,6 +69,7 @@ camera and HUD in code, so there are no editor-authored resources to break.
 | L | headlights (auto at night) |
 | R | respawn on the nearest road |
 | P | freeze the day/night cycle |
+| N | toggle the day/night cycle on/off |
 | F1 / F3 | toggle HUD / telemetry overlay |
 | F2 | live car tuning menu (writes `VehicleBody` exports while you drive) |
 
@@ -87,6 +88,7 @@ scripts/world/terrain_palette.gd  biome classification + ground colour, shared b
 scripts/world/far_terrain.gd    static background terrain + distant peaks
 scripts/world/road_network.gd   road centreline, banking, spatial hash, queries
 scripts/world/road_builder.gd   ribbon + verge mesh with UVs for the road shader
+scripts/world/road_carver.gd    shared cut-and-fill corridor applied to streamed and baked terrain
 scripts/world/terrain_job.gd    one chunk of work (runs on a worker thread)
 scripts/world/chunk_streamer.gd LOD ring, job queue, collision, unloading
 scripts/world/mesh_builder.gd   procedural mesh primitives with auto winding
@@ -97,6 +99,8 @@ scripts/vehicle/vehicle_body.gd  suspension, tyres, engine, aero, visuals
 scripts/vehicle/wheel_config.gd  per-corner spring/geometry data
 scripts/camera/chase_camera.gd   4 camera modes with collision avoidance
 scripts/ui/hud.gd                speedo, gear, weather readout, minimap
+scripts/ui/tuning_menu.gd        F2 live tuning overlay for VehicleBody exports
+scripts/audio/driving_audio.gd   procedural engine, wind and tyre audio
 
 shaders/terrain.gdshader   vertex-colour ground + noise detail + wetness/snow
 shaders/road.gdshader      asphalt grain, wheel tracks, lane paint, puddles
@@ -145,18 +149,19 @@ Roads are closed Catmull-Rom loops. Their control-point heights come from the
 terrain field and are then **smoothed twice with a circular moving average**, which
 turns noise into gentle grades (a raw 320 m noise field would give 1:3 slopes).
 
-Each chunk then blends its own heights toward the ribbon:
+Each chunk's heights are then cut and filled around the ribbon by the shared
+`RoadCarver`:
 
 ```
-weight = 1 - smoothstep(half_width, half_width + 36 m, distance_to_centreline)
-height = lerp(terrain_height, road_height - 0.24, weight)
+d ≤ half_width         → flat at road_height − 0.24
+d > half_width         → clamp into a cone of ± (d − half_width) · tan(24°)
+d > half_width + 62 m  → lerp back to the natural field over 46 m (smoothstep)
 ```
 
 The road mesh is drawn at `road_height + 0.10` and carries its own trimesh
 collision, so the tyres ride the ribbon rather than the coarse terrain triangles
-underneath it. `apply_to_terrain` used to live in the road network; the stamping
-now happens inside `TerrainJob._carve_roads()` so no packed array crosses a
-function boundary.
+underneath it. The stamping happens inside `RoadCarver.apply()`, shared by
+streamed chunks and the baked background mesh.
 
 ### Streaming
 
@@ -279,11 +284,12 @@ All knobs live in `WorldSpec` (world) and the `@export` blocks of `VehicleBody`
 | `far_step` | 40 m | background mesh resolution; lower is sharper and slower to build |
 | `far_cull_radius` | 1300 m | how much of the background mesh is clipped away under the streamed ring |
 | `far_peak_height` | 520 m | height of the distant coast range |
-| `road_blend` | 36 m | how wide the terrain flattens around a road |
+| `road_shelf` | 62 m | width of the graded shelf either side of the carriageway |
+| `road_shelf_degrees` | 24° | steepness of the cone the terrain is clamped into |
 | `downforce_area` | 0.95 | aero grip; raise to 2.5 for a race car |
 | `drag_area_front` | 0.70 | top speed |
 | `spring_rate` | 38 kN/m | body control vs. comfort |
-| `pacejka_b` | 9.4 | how sharp the grip peak is (higher = more abrupt) |
+| `pacejka_b` | 10.2 | how sharp the grip peak is (higher = more abrupt) |
 | `auto_shift` | true | `G` switches to manual |
 
 ## Plugins
@@ -351,6 +357,8 @@ cost only):
 ## Credits and license
 
 * Ground textures: [Poly Haven](https://polyhaven.com) (CC0), 2K.
-* Everything else — terrain, roads, props, car, shaders, UI, minimap — is
+* Car model: [Red Sports Car by Mint](https://mint.gg/free-3d-models/red-sports-car) (CC0),
+  textures embedded in the GLB.
+* Everything else — terrain, roads, props, shaders, UI, minimap — is
   generated in code at runtime.
 * Code: MIT, see [LICENSE](LICENSE).
