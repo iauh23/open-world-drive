@@ -43,6 +43,25 @@ const NEUTRAL_REV_FRACTION := 0.35
 const NEEDLE_RATE_UP := 9.0
 const NEEDLE_RATE_DOWN := 12.0
 
+## Time constant of the steering input low-pass, in seconds. A keyboard is a
+## binary input, so this filter — together with the proportional rate limiter
+## in _update_steering — is what turns 0/1 key presses into the progressive
+## wind-in an analog stick has.
+const STEER_RESPONSE := 0.05
+
+## Floors on the two proportional steering rates, in degrees per second. The
+## wind-in and return rates scale with the distance left to travel (an
+## exponential settle), which would otherwise creep toward the target forever
+## over the last few degrees; the floors keep the settle snappy.
+const STEER_WINDUP_FLOOR := 24.0
+const STEER_RETURN_FLOOR := 16.0
+
+## Derivative gain of the stability assist's PD yaw controller, and the clamp
+## on the yaw-error rate it sees (teleports and respawns would otherwise spike
+## it into the hundreds).
+const ASSIST_YAW_DAMP := 0.10
+const ASSIST_YAW_RATE_CLAMP := 6.0
+
 ## Gearbox guards. The reverse gates are bounded on *road speed* (signed
 ## speed_ms), not on total velocity, so a car sliding sideways at 150 km/h
 ## cannot accidentally select R. The R→forward gate also needs an upper
@@ -117,6 +136,12 @@ const UPRIGHT_RESET_DOT := 0.5
 @export var pacejka_c := 1.55
 @export var pacejka_e := 0.98
 @export var rolling_resistance := 0.012
+## Tyre relaxation length, in metres (brush model). The contact patch is a
+## flexible band, so lateral force does not appear the instant the wheel is
+## steered — the slip angle "catches up" over roughly this much travel. It is
+## what makes turn-in progressive and filters bump and key-edge jitter out of
+## the tyre forces.
+@export var tyre_relaxation_length := 0.45
 
 @export_group("Brakes")
 @export var max_brake_torque := 5600.0
@@ -133,9 +158,23 @@ const UPRIGHT_RESET_DOT := 0.5
 @export var aero_pressure_offset := Vector3(0.0, 0.30, 0.60)
 
 @export_group("Steering")
+## Maximum lock of the virtual rack at standstill, in degrees.
 @export var max_steer_degrees := 30.0
-@export var steer_speed := 7.0
-@export var steer_falloff := 0.30
+## Proportional gains of the virtual wheel, in 1/s. The rate at which the rack
+## winds in or unwinds scales with the distance left to travel, so a key press
+## eases into lock (fast at first, settling softly at full lock) and a release
+## unwinds the same way — fast at first, gentle over the last few degrees —
+## instead of moving at one fixed rate and stopping dead. A tap, whose target
+## is small, therefore winds in slowly: a precise correction, the way an
+## analog stick's small deflections do.
+@export var steer_windup_gain := 7.0
+@export var steer_return_gain := 5.5
+## Caps on the two rates, in degrees per second. The return cap scales with
+## speed in _update_steering so the rack self-centres at pace like a real car.
+@export var steer_rate_up := 135.0
+@export var steer_rate_down := 200.0
+## Fraction of max lock that survives at the 306 km/h falloff reference.
+@export var steer_falloff := 0.26
 @export var stability_assist := 0.45
 @export_range(0.5, 8.0, 0.1) var steer_wheel_ratio := 4.5
 
@@ -179,6 +218,7 @@ var _ground_y := -0.59
 var _flip_timer := 0.0
 var _stuck_timer := 0.0
 var _reverse_hold := 0.0
+var _prev_yaw_err := 0.0
 var _lights: Array = []
 var _chassis_visual: MeshInstance3D = null
 
@@ -192,6 +232,9 @@ class WheelState:
 	var load := 0.0
 	var arb_force := 0.0
 	var spin := 0.0
+	## Relaxed (contact-patch) slip angle in radians. Lags the instantaneous
+	## slip angle by the tyre relaxation length; see the tyre force pass.
+	var alpha_relaxed := 0.0
 	var visual: MeshInstance3D = null
 
 # --------------------------------------------------------------------- setup
@@ -298,7 +341,7 @@ func _is_driven_wheel(index: int) -> bool:
 # ------------------------------------------------------------------- physics
 
 func _physics_process(delta: float) -> void:
-	_read_continuous_input()
+	_read_continuous_input(delta)
 	# Polled rather than event-driven: a reset must work even if some other node
 	# swallowed the key event, which is the one control a stuck player needs.
 	if Input.is_action_just_pressed("reset_car"):
@@ -329,11 +372,17 @@ func _physics_process(delta: float) -> void:
 	_apply_hill_hold()
 	_check_recovery(delta)
 
-func _read_continuous_input() -> void:
+func _read_continuous_input(delta: float) -> void:
 	throttle = Input.get_action_strength("accelerate")
 	brake_input = Input.get_action_strength("brake")
 	handbrake_input = Input.get_action_strength("handbrake")
-	steer_input = Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
+	# Sign convention: positive steer_input turns the car LEFT, matching the
+	# wheel rack and the yaw assist — the original code used left - right.
+	var raw := Input.get_action_strength("steer_left") - Input.get_action_strength("steer_right")
+	# Light low-pass on the raw input: a tapped key or a twitchy stick no
+	# longer jumps the target, and the slew limiter does the rest of the
+	# analog feel. A gamepad's fractional stick values pass through as-is.
+	steer_input = lerpf(steer_input, raw, 1.0 - exp(-delta / STEER_RESPONSE))
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("shift_up"):
@@ -344,12 +393,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		auto_shift = not auto_shift
 
 func _update_steering(delta: float) -> void:
-	# Falloff is referenced to a supercar's speed range, not a hatchback's: the
-	# wheel still has meaningful lock at 150 km/h and only goes vague near 300.
+	# Speed-sensitive lock. The falloff is referenced to a supercar's speed
+	# range, not a hatchback's: the wheel still has meaningful lock at 150
+	# km/h and only goes vague near 300. The exponent is deliberately above 1
+	# (a soft knee): full lock is held close to standstill and the drop-away
+	# only really begins past half the falloff reference, so the wheel feels
+	# weighted at pace instead of going vague early.
 	var speed_ratio := clampf(absf(speed_ms) / 85.0, 0.0, 1.0)
-	var limit := deg_to_rad(max_steer_degrees) * lerpf(1.0, steer_falloff, pow(speed_ratio, 0.85))
+	var limit := deg_to_rad(max_steer_degrees) * (
+		1.0 - (1.0 - steer_falloff) * pow(speed_ratio, 1.35))
 	var target := steer_input * limit
-	steer_angle = lerpf(steer_angle, target, 1.0 - exp(-steer_speed * delta))
+
+	# Exponentially eased virtual wheel: the rate is proportional to the
+	# distance left to travel, so a key press eases into lock (fast at first,
+	# settling softly at full lock) and a release unwinds the same way —
+	# fast at first, gentle over the last few degrees — instead of moving at
+	# one fixed rate and stopping dead. The floors keep the settle snappy
+	# over the final fraction of a degree; the caps bound the worst case.
+	var remaining := absf(target - steer_angle)
+	var rate: float
+	if absf(target) > absf(steer_angle):
+		rate = maxf(steer_windup_gain * remaining, deg_to_rad(STEER_WINDUP_FLOOR))
+		rate = minf(rate, deg_to_rad(steer_rate_up))
+	else:
+		rate = maxf(steer_return_gain * remaining, deg_to_rad(STEER_RETURN_FLOOR))
+		rate = minf(rate, deg_to_rad(steer_rate_down) * (1.0 + 0.8 * speed_ratio))
+	steer_angle = move_toward(steer_angle, target, rate * delta)
 	for w in wheels:
 		if w.config.is_steering:
 			w.steer = steer_angle
@@ -574,9 +643,26 @@ func _simulate_wheels(delta: float, up: Vector3, fwd: Vector3) -> void:
 		var max_grip := mu * maxf(w.load, 1.0)
 
 		# Pacejka magic formula for lateral grip.
+		#
+		# Tyre relaxation length (brush model): the contact patch is a
+		# flexible band, so lateral force only appears after the wheel has
+		# travelled a fraction of a metre. The instantaneous slip angle is
+		# therefore low-passed by the distance covered — a first-order lag
+		# whose time constant is exactly the relaxation length — and the
+		# *relaxed* angle is what feeds the magic formula. This is the main
+		# thing that makes turn-in progressive instead of instantly bitey.
 		var denom := maxf(absf(v_long), 1.4)
-		var alpha := atan2(v_lat, denom)
-		var bx := pacejka_b * alpha
+		var alpha_inst := atan2(v_lat, denom)
+		var alpha: float
+		if w.grounded and absf(v_long) > 0.35:
+			var lag := clampf(absf(v_long) * delta / maxf(tyre_relaxation_length, 0.05), 0.0, 1.0)
+			alpha = lerpf(w.alpha_relaxed, alpha_inst, lag)
+			w.alpha_relaxed = alpha
+		else:
+			# Airborne or crawling: the patch has nothing to lag against.
+			w.alpha_relaxed = 0.0
+			alpha = 0.0
+		var bx: float = pacejka_b * alpha
 		var magic := sin(pacejka_c * atan(bx - pacejka_e * (bx - atan(bx))))
 		var lat_force := -max_grip * magic
 
@@ -611,11 +697,17 @@ func _simulate_wheels(delta: float, up: Vector3, fwd: Vector3) -> void:
 		apply_force(wheel_side * combined.x + wheel_fwd * combined.y, contact_offset)
 
 	# Stability assist keeps the car pointing where the driver asks; it is a
-	# keyboard helper, so it is deliberately gentle.
+	# keyboard helper, so it is deliberately gentle. It is a PD controller on
+	# the yaw error: the P term aims the car at the target yaw rate, the D
+	# term (damped and clamped against respawn spikes) bleeds off oscillation
+	# so the assist settles instead of buzzing around the target.
 	if stability_assist > 0.0 and grounded >= 3:
 		var yaw_target := steer_angle * speed_ms * 0.55
 		var yaw_actual := angular_velocity.dot(up)
-		apply_torque(up * (yaw_target - yaw_actual) * mass * stability_assist * 2.0)
+		var yaw_err_rate := (yaw_actual - _prev_yaw_err) / delta
+		_prev_yaw_err = yaw_actual
+		yaw_err_rate = clampf(yaw_err_rate, -ASSIST_YAW_RATE_CLAMP, ASSIST_YAW_RATE_CLAMP)
+		apply_torque(up * (yaw_target - yaw_actual - ASSIST_YAW_DAMP * yaw_err_rate) * mass * stability_assist * 2.0)
 
 # ---------------------------------------------------------------- aerodynamics
 
@@ -742,6 +834,10 @@ func respawn_at(xform: Transform3D) -> void:
 	rpm = idle_rpm
 	shift_timer = 0.0
 	steer_angle = 0.0
+	steer_input = 0.0
+	_prev_yaw_err = 0.0
+	for w in wheels:
+		w.alpha_relaxed = 0.0
 	_flip_timer = 0.0
 	_stuck_timer = 0.0
 	_reverse_hold = 0.0

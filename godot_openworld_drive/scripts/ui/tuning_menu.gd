@@ -35,7 +35,11 @@ func _vehicle_values() -> Dictionary:
 		"arb_rear": 0.0,
 		"damper": 0.0,
 		"stability": vehicle.stability_assist,
-		"steer_speed": vehicle.steer_speed,
+		"steer_windup_gain": vehicle.steer_windup_gain,
+		"steer_return_gain": vehicle.steer_return_gain,
+		"steer_rate_up": vehicle.steer_rate_up,
+		"steer_rate_down": vehicle.steer_rate_down,
+		"tyre_relaxation": vehicle.tyre_relaxation_length,
 	}
 	for w in vehicle.wheels:
 		if w.config.is_front:
@@ -60,8 +64,16 @@ func _apply(key: String, value: float) -> void:
 				w.config.damper_rate = value
 		"stability":
 			vehicle.stability_assist = value
-		"steer_speed":
-			vehicle.steer_speed = value
+		"steer_windup_gain":
+			vehicle.steer_windup_gain = value
+		"steer_return_gain":
+			vehicle.steer_return_gain = value
+		"steer_rate_up":
+			vehicle.steer_rate_up = value
+		"steer_rate_down":
+			vehicle.steer_rate_down = value
+		"tyre_relaxation":
+			vehicle.tyre_relaxation_length = value
 
 # ------------------------------------------------------------------ ui state
 
@@ -127,7 +139,11 @@ func _build_panel() -> void:
 	_add_row(vbox, "Rear anti-roll bar", "arb_rear", 4000.0, 40000.0, 250.0, "%.0f N/m")
 	_add_row(vbox, "Damper rate (all corners)", "damper", 1500.0, 12000.0, 100.0, "%.0f N·s/m")
 	_add_row(vbox, "Stability assist", "stability", 0.0, 1.0, 0.05, "%.2f")
-	_add_row(vbox, "Steering speed", "steer_speed", 2.0, 14.0, 0.5, "%.1f")
+	_add_row(vbox, "Tyre relaxation length", "tyre_relaxation", 0.10, 1.20, 0.05, "%.2f m")
+	_add_row(vbox, "Steering wind-in gain", "steer_windup_gain", 1.5, 20.0, 0.5, "%.1f /s")
+	_add_row(vbox, "Steering return gain", "steer_return_gain", 1.5, 20.0, 0.5, "%.1f /s")
+	_add_row(vbox, "Steering wind-in cap", "steer_rate_up", 60.0, 280.0, 5.0, "%.0f °/s")
+	_add_row(vbox, "Steering return cap", "steer_rate_down", 80.0, 360.0, 5.0, "%.0f °/s")
 
 	var reset := Button.new()
 	reset.text = "Reset to defaults"

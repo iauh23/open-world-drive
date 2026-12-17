@@ -12,10 +12,18 @@ var distance := 6.4
 var height := 2.05
 var stiffness := 6.0
 var look_ahead := 0.075
+## Steering-driven camera lead. The chase camera aims slightly into the turn
+## (in metres, at full lock) and stiffens while the wheel is turned, so the
+## view leads the car through a corner the way a driver's head does instead
+## of lagging behind the yaw.
+var steer_lead := 0.55
+var steer_lead_full_lock := 0.55
+var turn_stiffness_boost := 3.5
 
 var _shake := 0.0
 var _orbit := 0.0
 var _snap_next := false
+var _lead_smooth := 0.0
 
 func _ready() -> void:
 	near = 0.15
@@ -48,9 +56,21 @@ func _follow(delta: float, speed: float, offset: Vector3, look_height: float) ->
 		desired.y = maxf(desired.y, ground + 0.9)
 	desired = _avoid_obstacles(origin.origin + Vector3.UP * 1.1, desired)
 
-	var k := 1.0 - exp(-stiffness * delta)
+	# Steering lead: how hard the wheel is turned, normalised to full lock and
+	# low-passed so the lead eases in and out with the rack instead of
+	# snapping. Signed by steer angle, so the look point swings toward the
+	# inside of the turn.
+	var lock := maxf(absf(target.max_steer_degrees), 1.0)
+	var lead_target := clampf(absf(target.steer_angle) / deg_to_rad(lock), 0.0, 1.0)
+	_lead_smooth = lerpf(_lead_smooth, lead_target, 1.0 - exp(-4.0 * delta))
+	var steer_sign := 1.0 if target.steer_angle >= 0.0 else -1.0
+
+	var k := 1.0 - exp(-(stiffness + turn_stiffness_boost * _lead_smooth) * delta)
 	global_position = desired if _snap_next else global_position.lerp(desired, k)
-	var look := target.global_position + target.linear_velocity * look_ahead + Vector3.UP * look_height
+	var right := origin.basis.x
+	var look := target.global_position + target.linear_velocity * look_ahead \
+		+ right * (steer_sign * steer_lead_full_lock * _lead_smooth * clampf(speed / 20.0, 0.0, 1.0)) \
+		+ Vector3.UP * look_height
 	_safe_look_at(look)
 	fov = lerpf(fov, base_fov + clampf(speed * 0.20, 0.0, 13.0), 1.0 - exp(-3.0 * delta))
 
