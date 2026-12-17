@@ -1,7 +1,7 @@
 # Open World Drive — Godot 4
 
 <p align="center">
-  <img src="docs/screenshots/02_coast.jpg" width="100%" alt="Coast biome: the road runs along the beach with the ocean to the right and a mountain range on the horizon">
+  <img src="docs/screenshots/hero.gif" width="100%" alt="Driving clip: the supercar runs a causeway bridge at 170+ km/h through five biomes on an 8 km island">
 </p>
 
 A complete, runnable open-world driving sandbox for **Godot 4.3+**: a procedurally
