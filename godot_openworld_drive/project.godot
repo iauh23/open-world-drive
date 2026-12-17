@@ -34,7 +34,6 @@ window/stretch/mode="canvas_items"
 
 [physics]
 
-common/physics_ticks_per_second=60
 3d/default_gravity=9.81
 
 [rendering]
