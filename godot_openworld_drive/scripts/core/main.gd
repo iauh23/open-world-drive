@@ -48,6 +48,9 @@ var water: MeshInstance3D
 var road_mesh: MeshInstance3D
 
 var _spawn := Transform3D.IDENTITY
+## Last road position the respawn found a valid hit on, so a respawn that
+## somehow misses the network falls back here before the spawn point.
+var _last_road: Dictionary = {}
 
 func _ready() -> void:
 	Game.world = self
@@ -371,6 +374,12 @@ func _on_respawn() -> void:
 		var tangent: Vector3 = roads.tangents[index]
 		basis = Basis(Vector3.UP, atan2(-tangent.x, -tangent.z))
 		point = roads.points[index]
+		_last_road = {"basis": basis, "point": point}
+	elif not _last_road.is_empty():
+		# No road found from here: prefer the last position the respawn
+		# succeeded on over teleporting the car all the way home.
+		basis = _last_road["basis"]
+		point = _last_road["point"]
 	_place_on_road(basis, point)
 
 func _process(_delta: float) -> void:
